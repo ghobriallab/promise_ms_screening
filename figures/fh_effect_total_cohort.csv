@@ -1,0 +1,7 @@
+Analysis_Type	Output_Type	Variable_Detail	n_used	n_used_ref	n_case	n_case_ref	OR	L_CI	U_CI	P-value
+Age < 60	TotalMGUS	hema_fh_mm: Yes (ref=No)	1357	8454.0	110	638.0	2.02	1.2	3.41	8.34e-03
+Age < 60	TotalMGUS	hema_fh_mm_relative: one (ref=zero)	979	8454.0	76	638.0	1.94	1.14	3.29	1.48e-02
+Age < 60	TotalMGUS	hema_fh_mm_relative: two+ (ref=zero)	378	8454.0	34	638.0	2.6	1.37	4.97	3.66e-03
+Age >= 60	TotalMGUS	hema_fh_mm: Yes (ref=No)	803	5247.0	132	1351.0	0.77	0.47	1.27	3.06e-01
+Age >= 60	TotalMGUS	hema_fh_mm_relative: one (ref=zero)	596	5247.0	104	1351.0	0.82	0.49	1.35	4.27e-01
+Age >= 60	TotalMGUS	hema_fh_mm_relative: two+ (ref=zero)	207	5247.0	28	1351.0	0.57	0.3	1.09	8.87e-02

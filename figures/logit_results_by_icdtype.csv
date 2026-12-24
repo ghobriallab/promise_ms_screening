@@ -1,0 +1,13 @@
+icd_type,group,outcome,diag_group,n_comorbidity,n_group,pct,OR,L_CI,U_CI,p,is_ref
+one,Total,Chronic Kidney Disease,Negative,770,7446,10.341122750470051,1.0,,,,True
+one,Total,Chronic Kidney Disease,MGUS,200,942,21.231422505307858,1.5794084311004648,1.3114831173979105,1.9020687030882906,1.44e-06,False
+one,Total,Acute Kidney Injury,Negative,236,7446,3.1694869728713404,1.0,,,,True
+one,Total,Acute Kidney Injury,MGUS,87,942,9.235668789808917,1.9221545487631904,1.4551942093433032,2.5389587765047184,4.19e-06,False
+one,Total,Heart Failure Otherwise Specified,Negative,154,7446,2.06822455009401,1.0,,,,True
+one,Total,Heart Failure Otherwise Specified,MGUS,45,942,4.777070063694268,1.2469855241973076,0.8694153635572296,1.788527052472862,0.23,False
+one,Total,Cardiac Autoimmune Events,Negative,36,7446,0.4834810636583401,1.0,,,,True
+one,Total,Cardiac Autoimmune Events,MGUS,11,942,1.167728237791932,1.2596626946107778,0.600113314089309,2.6440841536769257,0.542,False
+one,Total,Autoimmune Thrombocytopenia,Negative,24,7446,0.32232070910556004,1.0,,,,True
+one,Total,Autoimmune Thrombocytopenia,MGUS,10,942,1.0615711252653928,3.292624792463159,1.4365866235836688,7.546623256799139,0.00486,False
+one,Total,Systemic Lupus Erythematosus,Negative,45,7446,0.604351329572925,1.0,,,,True
+one,Total,Systemic Lupus Erythematosus,MGUS,5,942,0.5307855626326964,1.4079307887495174,0.5314833477304494,3.729691841472668,0.491,False
