@@ -1,3 +1,5 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from IPython.display import display
 import pandas as pd
 import numpy as np
@@ -56,6 +58,9 @@ __all__ = [
     'svy_diff',
     'z_test_weighted_vs_crude',
     'attach_nhanes_weights',
+    'build_pcrowd',
+    'build_cox_dataset_outcome_from_screen',
+    'build_logit_dataset_prior_outcome_to_mgus',
     'plot_stacked_distribution',
     'run_logit_with_units_and_refs',
     'format_p',
@@ -140,7 +145,7 @@ def z_test_weighted_vs_crude(p_w, se_w, k, n):
     z = (p_w - p_c) / np.sqrt(se_w ** 2 + se_c ** 2)
     return 2 * norm.sf(abs(z))
 
-def attach_nhanes_weights(df, weights_xlsx=None, id_col='Subject_ID', source_col='source_dataset'):
+def attach_nhanes_weights(df, weights_xlsx=None, id_col='Study_ID', source_col='source_dataset'):
     out = df.copy()
     is_nh = out[source_col].eq('NHANES').to_numpy()
     if not all((c in out.columns for c in NH_WEIGHT_COLS)):
@@ -1274,40 +1279,124 @@ def run_firth_cox_interaction(
     maxhs=5,
 ):
     model_df = df.dropna().copy()
-    temp_data = 'metadata/temp_data.csv'
-    temp_res = 'metadata/temp_res.csv'
-    temp_script = 'metadata/temp_script.R'
-    model_df.to_csv(temp_data, index=False)
-    r_lines = ['library(survival)', 'library(coxphf)', f"dat <- read.csv('{temp_data}')"]
-    if ref_levels:
-        for col, ref in ref_levels.items():
-            if col in model_df.columns:
-                r_lines.append(f"dat${col} <- relevel(as.factor(dat${col}), ref='{ref}')")
-    full_formula = f'Surv({time_col}, {event_col}) ~ {formula_str}'
-    r_lines.append(f'fit <- coxphf(formula = {full_formula}, data = dat, maxit = {maxit}, maxstep = {maxstep}, maxhs = {maxhs})')
-    r_lines.append(f"\n    est <- fit$coefficients\n    res_df <- data.frame(\n        Term = names(est),\n        Coef = est,\n        HR = exp(est),\n        L_CI = fit$ci.lower,\n        U_CI = fit$ci.upper,\n        p_value = fit$prob\n    )\n    write.csv(res_df, '{temp_res}', row.names=FALSE)\n    ")
-    with open(temp_script, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(r_lines))
-    try:
-        r_path = os.path.join(sys.prefix, 'Scripts', 'Rscript.exe')
-        if not os.path.exists(r_path):
-            r_path = os.path.join(sys.prefix, 'bin', 'Rscript.exe')
-        if not os.path.exists(r_path):
-            r_path = os.path.join(sys.prefix, 'bin', 'Rscript')
-        if not os.path.exists(r_path):
-            r_path = 'Rscript'
-        cmd = f'"{r_path}" {temp_script}'
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True, shell=True)
-        result_df = pd.read_csv(temp_res)
-    except subprocess.CalledProcessError as e:
-        print('Error running R script:')
-        print(e.stderr)
-        raise
-    except FileNotFoundError:
-        print('Rscript not found. Please check your R installation and environment variables.')
-        raise
-    finally:
-        for f_name in [temp_data, temp_res, temp_script]:
-            if os.path.exists(f_name):
-                os.remove(f_name)
-    return result_df
+    with TemporaryDirectory(prefix='promise_cox_') as temp_dir:
+        temp_data = str(Path(temp_dir) / 'data.csv')
+        temp_res = str(Path(temp_dir) / 'result.csv')
+        temp_script = str(Path(temp_dir) / 'model.R')
+        model_df.to_csv(temp_data, index=False)
+        r_lines = ['library(survival)', 'library(coxphf)', f"dat <- read.csv('{temp_data}')"]
+        if ref_levels:
+            for col, ref in ref_levels.items():
+                if col in model_df.columns:
+                    r_lines.append(f"dat${col} <- relevel(as.factor(dat${col}), ref='{ref}')")
+        full_formula = f'Surv({time_col}, {event_col}) ~ {formula_str}'
+        r_lines.append(f'fit <- coxphf(formula = {full_formula}, data = dat, maxit = {maxit}, maxstep = {maxstep}, maxhs = {maxhs})')
+        r_lines.append(f"\n    est <- fit$coefficients\n    res_df <- data.frame(\n        Term = names(est),\n        Coef = est,\n        HR = exp(est),\n        L_CI = fit$ci.lower,\n        U_CI = fit$ci.upper,\n        p_value = fit$prob\n    )\n    write.csv(res_df, '{temp_res}', row.names=FALSE)\n    ")
+        with open(temp_script, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(r_lines))
+        try:
+            r_path = os.path.join(sys.prefix, 'Scripts', 'Rscript.exe')
+            if not os.path.exists(r_path):
+                r_path = os.path.join(sys.prefix, 'bin', 'Rscript.exe')
+            if not os.path.exists(r_path):
+                r_path = os.path.join(sys.prefix, 'bin', 'Rscript')
+            if not os.path.exists(r_path):
+                r_path = 'Rscript'
+            cmd = [r_path, temp_script]
+            result = subprocess.run(cmd, check=True, capture_output=True, text=True, shell=False)
+            result_df = pd.read_csv(temp_res)
+        except subprocess.CalledProcessError as e:
+            print('Error running R script:')
+            print(e.stderr)
+            raise
+        except FileNotFoundError:
+            print('Rscript not found. Please check your R installation and environment variables.')
+            raise
+        return result_df
+
+
+def build_pcrowd(pcrowd_df, treat_mode='censor', verbose=False):
+    d = pcrowd_df.copy()
+    d['pi_mm_diagnosis'] = d['pi_mm_diagnosis'].astype(str)
+    d = d[d['pi_mm_diagnosis'] != '3.0'].copy()
+    for column in ['MM_Progression_Days', 'Last_FU_Days', 'Mort_Days', 'First_Therapy_Days']:
+        d[column] = pd.to_numeric(d[column], errors='coerce')
+    d = d[~d['First_Therapy_Days'].le(0)].copy()
+    last_fu = d['Last_FU_Days']
+    death = d['Mort_Days']
+    dead = d['Mortality'].eq('Yes') if 'Mortality' in d else pd.Series(False, index=d.index)
+    prog = d['MM_Progressor'].eq('Yes')
+    prog_days = d['MM_Progression_Days'].where(prog)
+    tx = d['First_Therapy_Days']
+    tx_before_prog = d['Therapy_Before_Progression'].astype(bool)
+    d['tx_before_prog'] = tx_before_prog
+    d['hidden_prog'] = tx_before_prog & d['Progression_Time_Known'].astype(bool)
+    if treat_mode == 'exclude':
+        keep = ~tx_before_prog
+        d, prog, prog_days, tx = d[keep].copy(), prog[keep], prog_days[keep], tx[keep]
+        last_fu, death, dead = last_fu[keep], death[keep], dead[keep]
+        tx_before_prog = tx_before_prog[keep]
+    if treat_mode in ('censor', 'exclude'):
+        event = (prog & ~tx_before_prog).astype(int)
+        end = np.select([tx_before_prog, event == 1, dead], [tx, prog_days, death], default=last_fu)
+    elif treat_mode == 'composite':
+        event = (prog | tx_before_prog).astype(int)
+        end = np.select([tx_before_prog, prog, dead], [tx, prog_days, death], default=last_fu)
+    elif treat_mode == 'ignore':
+        event = prog.astype(int)
+        end = np.select([prog, dead], [prog_days, death], default=last_fu)
+    else:
+        raise ValueError(treat_mode)
+    d['event_MM'] = event.values
+    d['duration_MM_years'] = np.floor(end) / 365.25
+    d['status_cr'] = np.select([prog & ~tx_before_prog, tx_before_prog, dead], [1, 2, 3], default=0)
+    d['event_OS'] = dead.astype(int).values
+    d['duration_OS_years'] = np.floor(np.where(dead, death, last_fu)) / 365.25
+    d['Age'] = pd.to_numeric(d['Age_at_Sample'], errors='coerce')
+    d['Sex'] = d['sex_pangea'].map({'Male': 'M', 'Female': 'F'})
+    d['Race_black'] = np.where(d['race_pangea'].isin(['Black', 'African American']), 'Black', 'non-Black')
+    d['major_conc'] = pd.to_numeric(d['major_conc'], errors='coerce')
+    d['FLCRatio'] = pd.to_numeric(d['FLCRatio'], errors='coerce') if 'FLCRatio' in d else np.nan
+    d['cohort'] = 'Incidentally detected'
+    d['Age_per10'] = d['Age'] / 10.0
+    d['major_conc_per01'] = d['major_conc'] / 0.1
+    d['pc_key'] = d.index
+    columns = ['cohort', 'Age', 'Age_per10', 'Sex', 'Race_black', 'major_type', 'major_conc', 'major_conc_per01', 'FLCRatio', 'event_MM', 'duration_MM_years', 'event_OS', 'duration_OS_years', 'tx_before_prog', 'hidden_prog', 'status_cr', 'pc_key']
+    return d[[column for column in columns if column in d]].copy()
+
+
+def build_cox_dataset_outcome_from_screen(
+    df,
+    outcome_col,
+    outcome_days_col=None,
+    last_fu_days_col=None,
+    mort_days_col=None,
+    mortality_col=None,
+    outcome_yes_value=None,
+):
+    d = df.copy()
+    d['event_status'] = d[outcome_col].map({'Yes': 1, 'No': 0})
+    d = d[d['event_status'].isin([1, 0])].copy()
+    d[mort_days_col] = pd.to_numeric(d[mort_days_col], errors='coerce')
+    d[last_fu_days_col] = pd.to_numeric(d[last_fu_days_col], errors='coerce')
+    d['censor_days'] = d[last_fu_days_col]
+    d.loc[d[mortality_col] == 'Yes', 'censor_days'] = d.loc[d[mortality_col] == 'Yes', mort_days_col]
+    event_days = np.floor(pd.to_numeric(d[outcome_days_col], errors='coerce'))
+    d['duration_days'] = np.where(d['event_status'] == 1, event_days, d['censor_days'])
+    d['duration_years'] = d['duration_days'] / 365.0
+    d = d.dropna(subset=['event_status', 'duration_years']).copy()
+    return d[d['duration_years'] >= 0].copy()
+
+
+def build_logit_dataset_prior_outcome_to_mgus(
+    df,
+    outcome_col,
+    outcome_days_col=None,
+    min_lag_years=0,
+):
+    d = df.copy()
+    relative_days = pd.to_numeric(d[outcome_days_col], errors='coerce')
+    lag_days = np.floor(-relative_days)
+    d['outcome_prior'] = np.where(relative_days.notna() & (lag_days >= min_lag_years * 365), 1, 0)
+    d['mgus_at_screen'] = np.where(d['Ghobrial_Lab_Diagnosis_v3'] == 'MGUS', 1, 0)
+    return d
